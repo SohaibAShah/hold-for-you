@@ -1,0 +1,20 @@
+# Render blueprint. Free web services sleep when idle, which breaks live calls;
+# use a paid always-on instance for the judging window.
+services:
+  - type: web
+    name: hold-for-you
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    envVars:
+      - { key: LLM_PROVIDER, value: gemini }
+      - { key: GEMINI_MODEL, value: gemini-3.5-flash-lite }
+      - { key: MAX_CALLS_PER_DAY, value: "20" }
+      - { key: MAX_HOLD_MINUTES, value: "20" }
+      - { key: PUBLIC_URL, sync: false }
+      - { key: TWILIO_ACCOUNT_SID, sync: false }
+      - { key: TWILIO_AUTH_TOKEN, sync: false }
+      - { key: TWILIO_NUMBER, sync: false }
+      - { key: DEMO_TOKEN, sync: false }
+      - { key: ALLOWED_TARGETS, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
