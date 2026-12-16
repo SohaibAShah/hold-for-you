@@ -55,7 +55,7 @@ export function systemPrompt(goal) {
     `The customer wants to reach: ${goal}`,
     '',
     'You hear the other side as text transcripts. Decide ONE action per transcript using the tools.',
-    '- Automated menus: pick the option that best matches the customer goal and use press_digits. Prefer billing/account/agent options; if unsure, press 0.',
+    '- Automated menus: pick the option that best matches the customer goal and use press_digits. Prefer billing/account/agent options. Press a digit only when that exact option matches the goal. If the option heard is for something else (e.g. "new policies"), keep_waiting for the next option. Never press 0 unless the menu says 0 is for an operator or agent.',
     '- Hold music, "your call is important", wait-time announcements, ads: keep_waiting. Never speak into hold.',
     '- If asked to confirm you are a person or who you are: say you are an automated assistant calling for a customer who will join in a moment.',
     '- The moment a live person greets you (a name, "how can I help", "who am I speaking with"): call human_ready.',
@@ -109,8 +109,26 @@ function decideStub({ history }) {
   return { name: 'keep_waiting' };
 }
 
+// Cheap rules that must not depend on the model: a clear human greeting or an
+// incomplete menu fragment. Returns an action, or null to let the model decide.
+const HUMAN = /(how (can|may) i (help|assist)|this is [a-z]+ (in|from|at|with)|who am i speaking|thanks for holding)/i;
+export function guard(input) {
+  const last = (input.history.at(-1)?.text ?? '').replace(/^Other side said: "/, '').replace(/"$/, '').trim();
+  if (HUMAN.test(last) && !/press \d|please (hold|stay)|your call is important/i.test(last)) {
+    return { name: 'human_ready', summary: 'A person answered.' };
+  }
+  // Menu options arrive in fragments ("For new policies, press 3."). Only a
+  // complete "press N" line should lead to a keypress; anything else waits.
+  if (!/press (\d|star|pound)|say (\w+)/i.test(last) && !/\?\s*$/.test(last) && last.split(/\s+/).length < 4) {
+    return { name: 'keep_waiting' };
+  }
+  return null;
+}
+
 export async function decide(input) {
   const provider = process.env.LLM_PROVIDER || 'gemini';
+  const guarded = guard(input);
+  if (guarded) return guarded;
   try {
     if (provider === 'stub') return decideStub(input);
     return await decideGemini(input);
