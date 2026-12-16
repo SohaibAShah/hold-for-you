@@ -18,6 +18,8 @@
 <p>An AI waits on hold so you don't have to. It rings your phone only when a human answers.</p>
 <label for="token">Access code</label><input id="token" type="password" autocomplete="off">
 <label for="phone">Your phone (E.164, e.g. +14155550123)</label><input id="phone" placeholder="+1...">
+<button id="browser" type="button" style="background:#198754">Answer in this browser instead</button>
+<small id="browserNote">No phone needed: this tab rings and uses your microphone.</small>
 <label for="target">Company line to call</label><input id="target" placeholder="+1... (must be on the demo allowlist)">
 <label for="goal">What do you need?</label><input id="goal" value="a billing representative about a disputed charge">
 <button id="go">Start waiting for me</button>
@@ -25,6 +27,37 @@
 <div id="log">Idle.</div>
 <script>
 const $ = (id) => document.getElementById(id);
+let device;
+$('browser').onclick = async () => {
+  $('browserNote').textContent = 'Setting up...';
+  try {
+    await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
+    const res = await fetch('/api/voice-token', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: $('token').value }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    await new Promise((ok, fail) => {
+      const el = document.createElement('script');
+      el.src = '/vendor/twilio-voice.js'; el.onload = ok; el.onerror = () => fail(new Error('could not load the voice library'));
+      document.head.appendChild(el);
+    });
+    device = new Twilio.Device(data.token, { codecPreferences: ['opus', 'pcmu'] });
+    device.on('incoming', (call) => {
+      $('browserNote').textContent = 'Connected to the representative. Talk now.';
+      call.accept();
+      call.on('disconnect', () => { $('browserNote').textContent = 'Call ended. Your browser is still ready.'; });
+    });
+    device.on('error', (e) => { $('browserNote').textContent = 'Voice error: ' + e.message; });
+    await device.register();
+    $('phone').value = data.identity;
+    $('phone').readOnly = true;
+    $('browserNote').textContent = 'Ready: keep this tab open. It will answer when a human picks up.';
+  } catch (e) {
+    $('browserNote').textContent = 'Could not start browser calling: ' + e.message;
+  }
+};
 $('go').onclick = async () => {
   $('log').textContent = 'Starting...';
   const res = await fetch('/api/hold', {

@@ -36,12 +36,40 @@ export function mockRoutes(app, publicUrl) {
     res.type('text/xml').send(r.toString());
   });
 
+  const listen = (r, prompt) => {
+    const g = r.gather({ input: 'speech', action: `${publicUrl}/mock/rep/reply`, method: 'POST', speechTimeout: 'auto', timeout: 8, language: 'en-US' });
+    if (prompt) g.say(prompt);
+    r.redirect(`${publicUrl}/mock/rep/reply`);
+  };
+
   app.post('/mock/rep', (_req, res) => {
     const r = new VoiceResponse();
     const rep = process.env.MOCK_REP_NUMBER;
-    r.say('Thanks for holding. This is Dana in billing. How can I help you today?');
-    if (rep) r.dial(rep);
-    else r.pause({ length: 120 });
+    if (rep) {
+      r.say('Thanks for holding. This is Dana in billing. How can I help you today?');
+      r.dial(rep);
+    } else {
+      listen(r, 'Thanks for holding. This is Dana in billing. How can I help you today?');
+    }
+    res.type('text/xml').send(r.toString());
+  });
+
+  // Dana answers a few topics so the demo feels like a real conversation.
+  app.post('/mock/rep/reply', (req, res) => {
+    const said = String(req.body?.SpeechResult || '').toLowerCase();
+    const r = new VoiceResponse();
+    if (/connecting the customer|one moment/.test(said) || !said) {
+      listen(r);                       // the agent's own hand-off line, or silence: keep listening
+    } else if (/bye|that's all|nothing else|no thank|thanks, that/.test(said)) {
+      r.say('Thank you for calling Brightline Insurance. Have a great day.');
+      r.hangup();
+    } else if (/charge|bill|dispute|statement|refund|payment|double|twice/.test(said)) {
+      listen(r, 'I can see a duplicate charge of forty nine dollars on your last statement. I have refunded it, and you will see it in three to five business days. Is there anything else I can help with?');
+    } else if (/name|account|policy|number/.test(said)) {
+      listen(r, 'I have your account pulled up already. What would you like to know about it?');
+    } else {
+      listen(r, 'Sorry, could you say that again?');
+    }
     res.type('text/xml').send(r.toString());
   });
 }

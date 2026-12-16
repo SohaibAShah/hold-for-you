@@ -11,6 +11,8 @@ import { configProblems } from './config.js';
 
 const { VoiceResponse } = twilio.twiml;
 const E164 = /^\+[1-9]\d{7,14}$/;
+// A browser tab registered with the Twilio Voice SDK can take the call instead of a phone.
+const BROWSER = /^client:[A-Za-z0-9_-]{1,40}$/;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function createApp(env = process.env) {
@@ -66,7 +68,9 @@ export function createApp(env = process.env) {
     if (!rateOk(req.ip)) return res.status(429).json({ error: 'too many requests, try again later' });
     if (!tokenOk(token)) return res.status(401).json({ error: 'bad token' });
     if (!allowed.has(target)) return res.status(400).json({ error: 'target not on the allowlist' });
-    if (!E164.test(userPhone || '')) return res.status(400).json({ error: 'userPhone must be E.164, e.g. +14155550123' });
+    if (!E164.test(userPhone || '') && !BROWSER.test(userPhone || '')) {
+      return res.status(400).json({ error: 'userPhone must be E.164, e.g. +14155550123, or a browser client id' });
+    }
     const today = new Date().toDateString();
     if (today !== day) { day = today; count = 0; }
     if (count >= maxPerDay) return res.status(429).json({ error: 'daily call limit reached' });
@@ -90,6 +94,22 @@ export function createApp(env = process.env) {
       session.status = 'failed';
       res.status(502).json({ error: err.message });
     }
+  });
+
+  // Short-lived token that lets one browser tab receive the bridged call.
+  app.post('/api/voice-token', (req, res) => {
+    if (!rateOk(req.ip)) return res.status(429).json({ error: 'too many requests, try again later' });
+    if (!tokenOk(req.body?.token)) return res.status(401).json({ error: 'bad token' });
+    if (!env.TWILIO_API_KEY || !env.TWILIO_API_SECRET) {
+      return res.status(503).json({ error: 'browser calling is not configured on this server' });
+    }
+    const identity = `web-${crypto.randomBytes(6).toString('hex')}`;
+    const at = new twilio.jwt.AccessToken(env.TWILIO_ACCOUNT_SID, env.TWILIO_API_KEY, env.TWILIO_API_SECRET, { identity, ttl: 3600 });
+    at.addGrant(new twilio.jwt.AccessToken.VoiceGrant({ incomingAllow: true }));
+    res.json({ identity: `client:${identity}`, token: at.toJwt() });
+  });
+  app.get('/vendor/twilio-voice.js', (_req, res) => {
+    res.sendFile(path.join(here, '..', 'node_modules', '@twilio', 'voice-sdk', 'dist', 'twilio.min.js'));
   });
 
   app.get('/api/session/:id', (req, res) => {
@@ -124,15 +144,24 @@ export function createApp(env = process.env) {
     try { data = JSON.parse(req.body?.HandoffData || '{}'); } catch { /* ignore */ }
     if (s && data.status === 'human') {
       const room = `hold-${s.id}`;
+      const record = env.RECORD_CALLS === 'true';
       try {
         await client().calls.create({
           to: s.userPhone,
           from: env.TWILIO_NUMBER,
-          twiml: `<Response><Say>A person just picked up. Connecting you now.</Say><Dial><Conference endConferenceOnExit="true">${room}</Conference></Dial></Response>`,
-          timeout: 30,
+          twiml: `<Response><Say>A person just picked up.${record ? ' This call is being recorded.' : ''} Connecting you now.</Say><Dial><Conference endConferenceOnExit="true">${room}</Conference></Dial></Response>`,
+          timeout: 60,
         });
         s.status = 'calling_you';
-        r.dial().conference({ endConferenceOnExit: true }, room);
+        if (record) r.say('This call is being recorded.');
+        r.dial().conference({
+          endConferenceOnExit: true,
+          ...(record && {
+            record: 'record-from-start',
+            recordingStatusCallback: `${publicUrl}/twiml/recording?s=${s.id}`,
+            recordingStatusCallbackEvent: 'completed',
+          }),
+        }, room);
       } catch (err) {
         s.status = 'failed';
         r.say('Sorry, I could not reach the customer.');
@@ -142,6 +171,15 @@ export function createApp(env = process.env) {
       r.hangup();
     }
     res.type('text/xml').send(r.toString());
+  });
+
+  // Twilio reports the finished conference recording here (only when RECORD_CALLS=true).
+  app.post('/twiml/recording', (req, res) => {
+    const s = sessions.get(String(req.query.s || ''));
+    if (s && req.body?.RecordingUrl) {
+      s.events.push({ t: Date.now(), kind: 'recording', detail: `${req.body.RecordingUrl}.mp3 (${req.body.RecordingDuration || '?'}s)` });
+    }
+    res.sendStatus(204);
   });
 
   mockRoutes(app, publicUrl);
