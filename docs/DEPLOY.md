@@ -21,7 +21,14 @@ The server refuses to start in production if any are missing or malformed and pr
 
 **Fly.io** (always on, `fly.toml` included): `fly launch --no-deploy --copy-config`, set secrets with `fly secrets set KEY=value ...`, then `fly deploy`. Requires a card on file.
 
-**Render** (`render.yaml` included): use a paid instance; free instances sleep.
+**Render** (`render.yaml` included, defaults to the free plan):
+
+1. Push the repo to GitHub (already done), then in Render choose New, Blueprint, and select the repo.
+2. Fill in the secret variables when prompted: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_NUMBER`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `DEMO_TOKEN`, `ALLOWED_TARGETS`, `GEMINI_API_KEY`. Set `PUBLIC_URL` to the service address Render shows, such as `https://hold-for-you.onrender.com`. If the name is taken, Render adds a suffix, so copy the real address.
+3. After the first deploy, open `PUBLIC_URL/healthz`. It should return `{"ok":true,...}`. If you changed `PUBLIC_URL`, save and let it redeploy.
+4. Point the mock company number's voice webhook (Twilio Console, Phone Numbers) at `POST {PUBLIC_URL}/mock/voice`.
+5. **Keep it awake.** Free instances sleep after about 15 minutes, and a sleeping server cannot answer a live call. Create a free uptime monitor (for example UptimeRobot) that requests `{PUBLIC_URL}/healthz` every 5 minutes. Test it: wait 20 minutes, then start a call.
+6. For the judging window, change `plan: free` to `plan: starter` in `render.yaml` if you want a service that never sleeps.
 
 **Anywhere with Docker:** `docker build -t hold-for-you .` then run with the variables above and port 3000 published behind https.
 
